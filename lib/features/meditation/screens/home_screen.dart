@@ -31,7 +31,7 @@ class HomeScreen extends StatelessWidget {
                         ),
                         SizedBox(height: 6),
                         Text(
-                          '¿Listo para respirar?',
+                          '¿Listo para meditar?',
                           style: TextStyle(
                             color: Colors.white60,
                             fontSize: 16,
@@ -149,7 +149,7 @@ class HomeScreen extends StatelessWidget {
                   context.push('/sessions');
                 },
                 icon: const Icon(Icons.air_rounded),
-                label: const Text('Respiración rápida'),
+                label: const Text('Meditación rápida'),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: primaryColor,
                   minimumSize: const Size.fromHeight(55),
