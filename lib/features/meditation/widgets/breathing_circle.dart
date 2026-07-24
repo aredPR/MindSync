@@ -1,27 +1,40 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import '../models/breathing_pattern.dart';
+
 class BreathingCircle extends StatefulWidget {
+  final BreathingPattern pattern;
+  final Color color;
   final bool isPaused;
+  final ValueChanged<BreathingStep>? onStepChanged;
+  final VoidCallback? onCycleCompleted;
 
   const BreathingCircle({
     super.key,
+    required this.pattern,
+    required this.color,
     required this.isPaused,
+    this.onStepChanged,
+    this.onCycleCompleted,
   });
 
   @override
-  State<BreathingCircle> createState() => _BreathingCircleState();
+  State<BreathingCircle> createState() =>
+      _BreathingCircleState();
 }
 
 class _BreathingCircleState extends State<BreathingCircle>
     with SingleTickerProviderStateMixin {
-  static const Color primaryColor = Color(0xFF00F5D4);
-
   late final AnimationController _controller;
-  late final Animation<double> _scaleAnimation;
-  late final Animation<double> _glowAnimation;
+  late Animation<double> _scaleAnimation;
 
-  String _breathingText = 'Inhala';
-  String _breathingInstruction = 'Respira profundamente por la nariz';
+  int _stepIndex = 0;
+
+  BreathingStep get _currentStep {
+    return widget.pattern.steps[_stepIndex];
+  }
 
   @override
   void initState() {
@@ -29,69 +42,118 @@ class _BreathingCircleState extends State<BreathingCircle>
 
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 4),
     );
 
+    _controller.addStatusListener(
+      _handleAnimationStatus,
+    );
+
+    _configureCurrentStep();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      widget.onStepChanged?.call(_currentStep);
+    });
+
+    if (!widget.isPaused) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  void _configureCurrentStep() {
+    final step = _currentStep;
+
+    _controller.duration = step.duration;
+
     _scaleAnimation = Tween<double>(
-      begin: 0.78,
-      end: 1,
+      begin: step.startScale,
+      end: step.endScale,
     ).animate(
       CurvedAnimation(
         parent: _controller,
         curve: Curves.easeInOutSine,
       ),
     );
-
-    _glowAnimation = Tween<double>(
-      begin: 12,
-      end: 32,
-    ).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: Curves.easeInOut,
-      ),
-    );
-
-    _controller.addStatusListener(_handleAnimationStatus);
-    _controller.forward();
   }
 
-  void _handleAnimationStatus(AnimationStatus status) {
-    if (!mounted) return;
+  void _handleAnimationStatus(
+    AnimationStatus status,
+  ) {
+    if (status != AnimationStatus.completed) return;
 
-    if (status == AnimationStatus.completed) {
-      setState(() {
-        _breathingText = 'Exhala';
-        _breathingInstruction = 'Suelta el aire lentamente';
-      });
+    var completedCycle = false;
 
-      _controller.reverse();
+    setState(() {
+      _stepIndex++;
+
+      if (_stepIndex >= widget.pattern.steps.length) {
+        _stepIndex = 0;
+        completedCycle = true;
+      }
+
+      _configureCurrentStep();
+    });
+
+    widget.onStepChanged?.call(_currentStep);
+
+    if (completedCycle) {
+      widget.onCycleCompleted?.call();
     }
 
-    if (status == AnimationStatus.dismissed) {
-      setState(() {
-        _breathingText = 'Inhala';
-        _breathingInstruction = 'Respira profundamente por la nariz';
-      });
-
-      _controller.forward();
+    if (!widget.isPaused) {
+      _controller.forward(from: 0);
     }
   }
 
   @override
-  void didUpdateWidget(covariant BreathingCircle oldWidget) {
+  void didUpdateWidget(
+    covariant BreathingCircle oldWidget,
+  ) {
     super.didUpdateWidget(oldWidget);
 
-    if (widget.isPaused == oldWidget.isPaused) return;
-
-    if (widget.isPaused) {
+    if (widget.pattern.id != oldWidget.pattern.id) {
       _controller.stop();
-    } else {
-      if (_controller.status == AnimationStatus.reverse) {
-        _controller.reverse();
+
+      setState(() {
+        _stepIndex = 0;
+        _configureCurrentStep();
+      });
+
+      widget.onStepChanged?.call(_currentStep);
+
+      if (!widget.isPaused) {
+        _controller.forward(from: 0);
+      }
+
+      return;
+    }
+
+    if (widget.isPaused != oldWidget.isPaused) {
+      if (widget.isPaused) {
+        _controller.stop();
       } else {
         _controller.forward();
       }
+    }
+  }
+
+  IconData _phaseIcon(BreathingPhase phase) {
+    switch (phase) {
+      case BreathingPhase.inhale:
+        return Icons.arrow_upward_rounded;
+
+      case BreathingPhase.secondInhale:
+        return Icons.add_rounded;
+
+      case BreathingPhase.hold:
+        return Icons.pause_rounded;
+
+      case BreathingPhase.exhale:
+        return Icons.arrow_downward_rounded;
+
+      case BreathingPhase.holdEmpty:
+        return Icons.hourglass_empty_rounded;
     }
   }
 
@@ -109,99 +171,136 @@ class _BreathingCircleState extends State<BreathingCircle>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
+        final step = _currentStep;
+
+        final holdPulse = step.isHold
+            ? 1 +
+                math.sin(
+                      _controller.value * math.pi * 2,
+                    ) *
+                    0.015
+            : 1.0;
+
+        final currentScale =
+            _scaleAnimation.value * holdPulse;
+
+        final glow = step.isHold
+            ? 20 +
+                math.sin(
+                      _controller.value * math.pi * 2,
+                    ) *
+                    7
+            : 18 + (_controller.value * 18);
+
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Transform.scale(
-              scale: _scaleAnimation.value,
-              child: Container(
-                width: 250,
-                height: 250,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      primaryColor.withValues(alpha: 0.25),
-                      primaryColor.withValues(alpha: 0.08),
-                      Colors.transparent,
-                    ],
-                    stops: const [0, 0.7, 1],
-                  ),
-                  border: Border.all(
-                    color: primaryColor,
-                    width: 3,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: primaryColor.withValues(alpha: 0.35),
-                      blurRadius: _glowAnimation.value,
-                      spreadRadius: _glowAnimation.value / 4,
-                    ),
-                  ],
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    _AnimatedRing(
-                      size: 215,
-                      opacity: 0.18,
-                      animationValue: _controller.value,
-                    ),
-                    _AnimatedRing(
-                      size: 185,
-                      opacity: 0.25,
-                      animationValue: _controller.value,
-                    ),
-                    _AnimatedRing(
-                      size: 155,
-                      opacity: 0.32,
-                      animationValue: _controller.value,
-                    ),
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.air_rounded,
-                          color: primaryColor,
-                          size: 48,
+            SizedBox(
+              width: 285,
+              height: 285,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox(
+                    width: 275,
+                    height: 275,
+                    child: CircularProgressIndicator(
+                      value: _controller.value,
+                      strokeWidth: 3,
+                      strokeCap: StrokeCap.round,
+                      backgroundColor:
+                          widget.color.withValues(
+                        alpha: 0.08,
+                      ),
+                      valueColor:
+                          AlwaysStoppedAnimation<Color>(
+                        widget.color.withValues(
+                          alpha: 0.70,
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          widget.isPaused ? 'Pausado' : _breathingText,
-                          style: const TextStyle(
-                            color: primaryColor,
-                            fontSize: 25,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: 155,
-                          child: Text(
-                            widget.isPaused
-                                ? 'Continúa cuando estés listo'
-                                : _breathingInstruction,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white60,
-                              fontSize: 14,
-                              height: 1.4,
+                      ),
+                    ),
+                  ),
+                  Transform.scale(
+                    scale: currentScale,
+                    child: Container(
+                      width: 250,
+                      height: 250,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            widget.color.withValues(
+                              alpha: 0.25,
                             ),
-                          ),
+                            widget.color.withValues(
+                              alpha: 0.07,
+                            ),
+                            Colors.transparent,
+                          ],
                         ),
-                      ],
+                        border: Border.all(
+                          color: widget.color,
+                          width: 2.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: widget.color.withValues(
+                              alpha: 0.30,
+                            ),
+                            blurRadius: glow,
+                            spreadRadius: glow / 5,
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              widget.isPaused
+                                  ? Icons.pause_rounded
+                                  : _phaseIcon(step.phase),
+                              color: widget.color,
+                              size: 44,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              widget.isPaused
+                                  ? 'Pausado'
+                                  : step.title,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: widget.color,
+                                fontSize: 25,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 9),
+                            SizedBox(
+                              width: 175,
+                              child: Text(
+                                widget.isPaused
+                                    ? 'Continúa cuando estés listo'
+                                    : step.instruction,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: Colors.white60,
+                                  fontSize: 13,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 12),
             Text(
-              widget.isPaused
-                  ? 'Sesión detenida'
-                  : _breathingText == 'Inhala'
-                      ? 'El círculo se está expandiendo'
-                      : 'El círculo se está contrayendo',
+              widget.pattern.name,
               style: const TextStyle(
                 color: Colors.white38,
                 fontSize: 13,
@@ -210,36 +309,6 @@ class _BreathingCircleState extends State<BreathingCircle>
           ],
         );
       },
-    );
-  }
-}
-
-class _AnimatedRing extends StatelessWidget {
-  final double size;
-  final double opacity;
-  final double animationValue;
-
-  const _AnimatedRing({
-    required this.size,
-    required this.opacity,
-    required this.animationValue,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Transform.rotate(
-      angle: animationValue * 0.35,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: const Color(0xFF00F5D4).withValues(alpha: opacity),
-            width: 1.5,
-          ),
-        ),
-      ),
     );
   }
 }
